@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
@@ -397,7 +397,7 @@
         <button type="submit" class="btn btn-primary" id="loginSubmitBtn">Ingresar al sistema</button>
       </form>
       <div class="login-note">
-        El acceso se valida contra la planilla oficial de RRHH (hoja "Accesos" en Google Sheets), con una clave distinta por área. Solo la Dirección de RRHH puede registrar personal nuevo; las demás áreas ven su nómina y gestionan cambios mediante solicitudes.
+        El acceso se valida contra la planilla oficial de RRHH (hoja "Accesos" en Google Sheets), con una clave distinta por área. Solo la Dirección de RRHH puede registrar o dar de baja personal; cada área puede completar y corregir los datos de su personal ya registrado, y gestiona altas, bajas y cambios de área mediante solicitudes.
       </div>
     </div>
   </div>
@@ -469,7 +469,7 @@
       <!-- Formulario de alta / edición: solo visible para RRHH -->
       <div class="card" style="margin-bottom:20px;">
         <div class="add-form" id="addForm">
-          <span class="form-code">FICHA F-01 · REGISTRO DE PERSONAL MUNICIPAL</span>
+          <span class="form-code" id="formCodeEmp">FICHA F-01 · REGISTRO DE PERSONAL MUNICIPAL</span>
           <form id="empleadoForm">
             <input type="hidden" id="empId">
 
@@ -1483,11 +1483,11 @@
 
     if(rrhh){
       $('nominaTitulo').textContent = 'Nómina general del municipio';
-      $('nominaSub').textContent = 'Personal de todas las áreas. Solo RRHH puede registrar, editar o eliminar fichas.';
+      $('nominaSub').textContent = 'Personal de todas las áreas. Solo RRHH puede registrar o eliminar fichas; las demás áreas pueden completar y corregir los datos de su personal.';
       $('empEmptyMsg').textContent = 'Todavía no se registró personal en el sistema.';
     } else {
       $('nominaTitulo').textContent = 'Nómina — ' + session.areaNombre;
-      $('nominaSub').textContent = 'Consulta de tu personal. Las altas, bajas y cambios se gestionan mediante solicitudes a RRHH.';
+      $('nominaSub').textContent = 'Tocá un agente para ver su ficha y completar o corregir sus datos. Las altas, bajas y cambios de área se gestionan mediante solicitudes a RRHH.';
       $('empEmptyMsg').textContent = 'RRHH todavía no registró personal en esta área.';
     }
 
@@ -1541,6 +1541,9 @@
   function resetEmpForm(){
     $('empId').value='';
     $('empleadoForm').reset();
+    $('empArea').disabled = false;
+    $('empLegajo').disabled = false;
+    $('formCodeEmp').textContent = 'FICHA F-01 · REGISTRO DE PERSONAL MUNICIPAL';
     $('empFotoPreview').innerHTML = ICON_USER;
     poblarDirecciones('', '');
     poblarDepartamentos('', '', '');
@@ -1559,8 +1562,8 @@
 
   $('empleadoForm').addEventListener('submit', async function(ev){
     ev.preventDefault();
-    if(!esRRHH()){ toast('Solo RRHH puede registrar personal.', 'error'); return; }
     const existingId = $('empId').value;
+    if(!existingId && !esRRHH()){ toast('Solo RRHH puede registrar personal nuevo. Para un alta, generá una solicitud.', 'error'); return; }
 
     let fotoBase64='', fotoNombre='', fotoTipo='';
     const fotoFile = $('empFotoInput').files[0];
@@ -1593,6 +1596,7 @@
       personaACargo: $('empPersonaCargo').value.trim(),
       contacto: $('empContacto').value.trim(),
       creadoPor: session.nombre,
+      solicitanteArea: session.areaId,
       fotoBase64, fotoNombre, fotoTipo
     };
     const btn = $('empSubmitBtn');
@@ -1616,11 +1620,16 @@
   });
 
   function editEmpleado(id){
-    if(!esRRHH()) return;
     const e = empleados.find(x=>x.id===id);
     if(!e) return;
+    if(!esRRHH() && e.area !== session.areaId){ toast('Solo podés modificar el personal de tu propia área.', 'error'); return; }
     $('empId').value=e.id;
     $('empArea').value=e.area;
+    $('empArea').disabled = !esRRHH();     // el área y el legajo los define RRHH
+    $('empLegajo').disabled = !esRRHH();
+    $('formCodeEmp').textContent = esRRHH()
+      ? 'FICHA F-01 · EDICIÓN DE PERSONAL MUNICIPAL'
+      : 'FICHA F-01 · COMPLETAR / CORREGIR DATOS DEL PERSONAL';
     poblarDirecciones(e.area, e.direccion);
     poblarDepartamentos(e.area, e.direccion, e.departamento);
     poblarDivisiones(e.area, e.direccion, e.departamento, e.division);
@@ -1785,8 +1794,9 @@
     $('perfilTardanzasCount').textContent = cantTard + ' tardanza' + (cantTard===1?'':'s');
     $('perfilTardanzasCount').className = 'chip' + (cantTard>0 ? ' chip-warn' : '');
 
-    $('perfilFooterRRHH').style.display = rrhh ? 'flex' : 'none';
-    $('perfilFotoBtn').style.display = rrhh ? 'flex' : 'none';
+    $('perfilFooterRRHH').style.display = 'flex';
+    $('btnPerfilEliminar').style.display = rrhh ? '' : 'none';
+    $('perfilFotoBtn').style.display = 'flex';
 
     $('modalPerfilOverlay').classList.add('open');
   }
@@ -1826,7 +1836,7 @@
     try{
       const base64 = await readFileAsBase64(f);
       $('perfilFotoBtn').disabled = true;
-      await api('updateFotoEmpleado', {id, fotoBase64:base64, fotoNombre:f.name, fotoTipo:f.type});
+      await api('updateFotoEmpleado', {id, fotoBase64:base64, fotoNombre:f.name, fotoTipo:f.type, solicitanteArea: session.areaId});
       await loadEmpleados();
       renderEmpleados();
       const e = empleados.find(x=>x.id===id);
