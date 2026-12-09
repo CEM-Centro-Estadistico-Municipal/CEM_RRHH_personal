@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
@@ -635,7 +635,7 @@
       <!-- Panel de direcciones: tamaño (cantidad de agentes) de cada dirección -->
       <div class="card" id="dirPanel" style="display:none;margin-bottom:20px;">
         <div class="card-header">
-          <h3>Direcciones</h3>
+          <h3 id="dirPanelTitulo">Direcciones</h3>
           <span class="field-hint" style="margin:0;" id="dirPanelHint">Tocá una dirección para ver solo a sus agentes.</span>
         </div>
         <div class="dir-grid" id="dirGrid"></div>
@@ -1339,6 +1339,12 @@
 
   const AREAS_SIN_LOGIN_DIRECCION = ['rrhh','personal_general'];
   const SIN_DIRECCION = '__sin_direccion__';
+  const SIN_DEPARTAMENTO = '__sin_departamento__';
+  const SIN_AREA = '__sin_area__';
+  /* Personal que depende directamente de la Secretaría (su despacho/gabinete) y no de una dirección.
+     DEBE ser idéntico a SECRETARIA_PROPIA_GS del Apps Script. */
+  const SECRETARIA_PROPIA = 'Secretaría (personal propio)';
+  const AREAS_SIN_SECRETARIA_PROPIA = ['personal_general'];
   /* Debe ser idéntica a slugDireccion_() del Apps Script (arma el ID de acceso de cada dirección). */
   function slug(texto){
     const mapa = {'á':'a','é':'e','í':'i','ó':'o','ú':'u','ü':'u','ñ':'n'};
@@ -1397,6 +1403,11 @@
     });
   });
 
+  (function(){
+    const o=document.createElement('option'); o.value=SIN_AREA; o.textContent='Sin área asignada';
+    $('empFiltroArea').appendChild(o);
+  })();
+
   function poblarDirecciones(areaId, seleccion, targetId){
     const arbol = ORG_TREE[areaId] || [];
     const sel = $(targetId || 'empDireccion');
@@ -1406,6 +1417,11 @@
       opt.value=d.nombre; opt.textContent=d.nombre;
       sel.appendChild(opt);
     });
+    if(arbol.length && !AREAS_SIN_SECRETARIA_PROPIA.includes(areaId)){
+      const opt=document.createElement('option');
+      opt.value=SECRETARIA_PROPIA; opt.textContent=SECRETARIA_PROPIA;
+      sel.appendChild(opt);
+    }
     sel.disabled = arbol.length===0;
     sel.value = seleccion || '';
   }
@@ -1586,8 +1602,8 @@
     } else {
       $('nominaTitulo').textContent = 'Nómina — ' + session.label;
       $('nominaSub').textContent = esDirector()
-        ? 'Agentes de tu dirección. Tocá un agente para ver su ficha y completar o corregir sus datos. Las altas, bajas y cambios se gestionan mediante solicitudes a RRHH.'
-        : 'Agentes de toda la Secretaría, agrupados por dirección. Tocá un agente para ver su ficha y completar o corregir sus datos. Las altas, bajas y cambios de área se gestionan mediante solicitudes a RRHH.';
+        ? 'Agentes de tu dirección, agrupados por departamento. Tocá un agente para ver su ficha y completar o corregir sus datos. Las altas, bajas y cambios se gestionan mediante solicitudes a RRHH.'
+        : 'Agentes de toda la Secretaría, agrupados por dirección (el personal que depende directamente de la Secretaría figura como «Secretaría (personal propio)»). Tocá un agente para ver su ficha y completar o corregir sus datos. Las altas, bajas y cambios de área se gestionan mediante solicitudes a RRHH.';
       $('empEmptyMsg').textContent = esDirector() ? 'RRHH todavía no registró personal en tu dirección.' : 'RRHH todavía no registró personal en esta área.';
     }
 
@@ -1758,38 +1774,36 @@
   /* ---------- render Nómina (tarjetas resumidas) ---------- */
   let filtroDirScope = null;
 
-  /* Arma el filtro "dirección" según el área que se está mirando. */
-  function prepararFiltroDireccion(areaScope, mostrar){
+  /* Arma el filtro según el nivel que se está viendo (direcciones o departamentos). */
+  function prepararFiltroDireccion(agr){
     const sel = $('empFiltroDireccion');
-    sel.style.display = mostrar ? '' : 'none';
-    if(!mostrar){ filtroDirScope = null; sel.value = ''; return; }
-    if(filtroDirScope !== areaScope){
-      filtroDirScope = areaScope;
-      sel.innerHTML = '<option value="">Todas las direcciones</option>' +
-        (ORG_TREE[areaScope]||[]).map(d=>`<option value="${escapeHtml(d.nombre)}">${escapeHtml(d.nombre)}</option>`).join('') +
-        `<option value="${SIN_DIRECCION}">Sin dirección asignada</option>`;
+    sel.style.display = agr ? '' : 'none';
+    if(!agr){ filtroDirScope = null; sel.value = ''; return; }
+    if(filtroDirScope !== agr.scope){
+      filtroDirScope = agr.scope;
+      sel.innerHTML = `<option value="">${agr.todos}</option>` +
+        agr.nombres.map(n=>`<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('') +
+        `<option value="${agr.sinKey}">${agr.sinLabel}</option>`;
       sel.value = '';
     }
   }
 
-  /* Panel con una tarjeta por dirección: cantidad de agentes y tamaño relativo. */
-  function renderPanelDirecciones(base, arbol, mostrar, activa){
+  /* Panel con una tarjeta por grupo (dirección o departamento): cantidad de agentes y tamaño relativo. */
+  function renderPanelDirecciones(base, agr, claveGrupo, activa){
     const panel = $('dirPanel');
-    panel.style.display = mostrar ? 'block' : 'none';
-    if(!mostrar) return;
+    panel.style.display = agr ? 'block' : 'none';
+    if(!agr) return;
 
     const conteo = {};
-    let sinDir = 0;
-    base.forEach(e=>{
-      if(arbol.some(d=>d.nombre===e.direccion)) conteo[e.direccion] = (conteo[e.direccion]||0)+1;
-      else sinDir++;
-    });
-    const items = arbol.map(d=>({key:d.nombre, nombre:d.nombre, n:conteo[d.nombre]||0}));
-    if(sinDir) items.push({key:SIN_DIRECCION, nombre:'Sin dirección asignada', n:sinDir});
+    let sinGrupo = 0;
+    base.forEach(e=>{ const k = claveGrupo(e); if(k===agr.sinKey) sinGrupo++; else conteo[k] = (conteo[k]||0)+1; });
+    const items = agr.nombres.map(n=>({key:n, nombre:n, n:conteo[n]||0}));
+    if(sinGrupo) items.push({key:agr.sinKey, nombre:agr.sinLabel, n:sinGrupo});
 
     const max = Math.max(1, ...items.map(i=>i.n));
     const total = Math.max(1, base.length);
-    $('dirPanelHint').textContent = base.length + ' agente' + (base.length===1?'':'s') + ' en ' + items.length + ' dirección' + (items.length===1?'':'es') + ' · tocá una para filtrar';
+    $('dirPanelTitulo').textContent = agr.titulo;
+    $('dirPanelHint').textContent = base.length + ' agente' + (base.length===1?'':'s') + ' en ' + items.length + ' ' + (items.length===1?agr.sing:agr.plur) + ' · tocá una para filtrar';
 
     const grid = $('dirGrid');
     grid.innerHTML = items.map(i=>{
@@ -1827,7 +1841,7 @@
           <div class="emp-card-cargo">${escapeHtml(e.cargo)}</div>
         </div>
       </div>
-      ${rrhh ? `<div class="emp-card-area">${escapeHtml(AREA_MAP[e.area]||e.area)}${e.direccion ? ' › ' + escapeHtml(e.direccion) : ''}</div>` : ''}
+      ${rrhh ? `<div class="emp-card-area">${escapeHtml(AREA_MAP[e.area]||'Sin área asignada')}${e.direccion ? ' › ' + escapeHtml(e.direccion) : ''}</div>` : ''}
       <div class="emp-card-row">
         <span class="chip chip-brand">Legajo ${escapeHtml(e.legajo)}</span>
         <span class="chip">${escapeHtml(e.contrato)}</span>
@@ -1850,19 +1864,34 @@
 
     // Personal que este usuario puede ver (por área o por dirección)
     let visibles = empleadosVisibles();
-    if(rrhh && areaF) visibles = visibles.filter(e=>e.area===areaF);
+    if(rrhh && areaF) visibles = (areaF===SIN_AREA) ? visibles.filter(e=>!AREA_MAP[e.area]) : visibles.filter(e=>e.area===areaF);
 
-    // Las direcciones solo se muestran/agrupan a quien ve una Secretaría completa (o RRHH filtrando un área)
-    const areaScope = esDirector() ? '' : areaF;
-    const arbol = areaScope ? (ORG_TREE[areaScope] || []) : [];
-    const hayDirecciones = arbol.length > 1;
-    prepararFiltroDireccion(areaScope, hayDirecciones);
-    const direccionF = hayDirecciones ? $('empFiltroDireccion').value : '';
-    renderPanelDirecciones(visibles, arbol, hayDirecciones, direccionF);
-    const claveDir = e => arbol.some(d=>d.nombre===e.direccion) ? e.direccion : SIN_DIRECCION;
+    /* Nivel de agrupación (panel + filtro + grupos):
+       - Secretaría (o RRHH filtrando un área): por DIRECCIÓN, más el personal propio de la Secretaría.
+       - Director/a de una dirección: por DEPARTAMENTO. */
+    let agr = null;
+    const areaScope = (esDirector() || areaF===SIN_AREA) ? '' : areaF;
+    if(esDirector()){
+      const dir = (ORG_TREE[session.areaId]||[]).find(d=>d.nombre===session.direccion);
+      const deps = dir ? dir.departamentos.map(d=>d.nombre) : [];
+      if(deps.length) agr = { campo:'departamento', scope:'dep:'+session.areaId+'|'+session.direccion, nombres:deps,
+        sinKey:SIN_DEPARTAMENTO, sinLabel:'Sin departamento asignado', sing:'departamento', plur:'departamentos',
+        titulo:'Departamentos', todos:'Todos los departamentos' };
+    } else if(areaScope){
+      const dirs = (ORG_TREE[areaScope]||[]).map(d=>d.nombre);
+      if(dirs.length > 1) agr = { campo:'direccion', scope:'dir:'+areaScope,
+        nombres:[...dirs, ...(AREAS_SIN_SECRETARIA_PROPIA.includes(areaScope) ? [] : [SECRETARIA_PROPIA])],
+        sinKey:SIN_DIRECCION, sinLabel:'Sin dirección asignada', sing:'dirección', plur:'direcciones',
+        titulo:'Direcciones', todos:'Todas las direcciones' };
+    }
+    const hayGrupos = !!agr;
+    const claveGrupo = e => (agr && agr.nombres.includes(e[agr.campo])) ? e[agr.campo] : (agr ? agr.sinKey : '');
+    prepararFiltroDireccion(agr);
+    const direccionF = hayGrupos ? $('empFiltroDireccion').value : '';
+    renderPanelDirecciones(visibles, agr, claveGrupo, direccionF);
 
     let lista = [...visibles];
-    if(direccionF) lista = lista.filter(e=>claveDir(e)===direccionF);
+    if(direccionF) lista = lista.filter(e=>claveGrupo(e)===direccionF);
     if(texto) lista = lista.filter(e=>
       String(e.nombre||'').toLowerCase().includes(texto) ||
       String(e.dni||'').toLowerCase().includes(texto) ||
@@ -1880,15 +1909,15 @@
     grid.innerHTML='';
     $('empEmpty').style.display = lista.length ? 'none' : 'block';
 
-    if(hayDirecciones){
-      // Agrupado por dirección, en el orden del organigrama
-      const orde = [...arbol.map(d=>d.nombre), SIN_DIRECCION];
+    if(hayGrupos){
+      // Agrupado (por dirección o por departamento), en el orden del organigrama
+      const orde = [...agr.nombres, agr.sinKey];
       orde.forEach(clave=>{
-        const grupo = lista.filter(e=>claveDir(e)===clave);
+        const grupo = lista.filter(e=>claveGrupo(e)===clave);
         if(!grupo.length) return;
         const head = document.createElement('div');
         head.className = 'emp-group-head';
-        head.innerHTML = `<h3>${escapeHtml(clave===SIN_DIRECCION ? 'Sin dirección asignada' : clave)}</h3><span class="chip chip-brand">${grupo.length} agente${grupo.length===1?'':'s'}</span>`;
+        head.innerHTML = `<h3>${escapeHtml(clave===agr.sinKey ? agr.sinLabel : clave)}</h3><span class="chip chip-brand">${grupo.length} agente${grupo.length===1?'':'s'}</span>`;
         grid.appendChild(head);
         grupo.forEach(e=>grid.appendChild(tarjetaEmpleado(e, rrhh)));
       });
@@ -2463,7 +2492,7 @@
     $('dashPorArea').innerHTML = AREAS.map(a=>{
       const n = porArea[a.id]||0;
       return n ? `<div class="perfil-row"><span>${escapeHtml(a.nombre)}</span><strong>${n}</strong></div>` : '';
-    }).join('') || '<div class="perfil-row"><span>Sin datos todavía</span><strong>—</strong></div>';
+    }).join('') + (personal.some(e=>!AREA_MAP[e.area]) ? `<div class="perfil-row"><span>Sin área asignada</span><strong>${personal.filter(e=>!AREA_MAP[e.area]).length}</strong></div>` : '') || '<div class="perfil-row"><span>Sin datos todavía</span><strong>—</strong></div>';
 
     const porContrato = {};
     personal.forEach(e=>{ porContrato[e.contrato] = (porContrato[e.contrato]||0)+1; });
